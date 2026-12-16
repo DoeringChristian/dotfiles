@@ -5,7 +5,7 @@ defaults:
 
 run:
   # Says what the run is and what it runs on, built from the values it names.
-  name: fit-${data.name}-n${data.n}
+  name: fit-${data.name}-n${data.n}-s${seed}
 
 data:
   name: line
@@ -17,10 +17,10 @@ log_every: 10
 
 hydra:
   run:
-    dir: runs/${run.name}/${now:%Y-%m-%d_%H-%M-%S}
+    dir: runs/${run.name}/${now:%Y-%m-%d_%H-%M-%S_%f}-${oc.env:RUN_ID,local}
   sweep:
-    dir: runs/.sweeps/${now:%Y-%m-%d_%H-%M-%S}          # multirun.yaml of the sweep
-    subdir: ../../${run.name}/${now:%Y-%m-%d_%H-%M-%S}  # each trial in runs/<its name>/
+    dir: runs/.sweeps/${now:%Y-%m-%d_%H-%M-%S_%f}-${oc.env:RUN_ID,local}          # multirun.yaml of the sweep
+    subdir: ../../${run.name}/${now:%Y-%m-%d_%H-%M-%S_%f}-${oc.env:RUN_ID,local}-${hydra.job.num}  # each trial in runs/<its name>/
   job:
     chdir: false
   callbacks:

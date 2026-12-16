@@ -50,10 +50,10 @@ run:
 
 hydra:
   run:
-    dir: runs/${run.name}/${now:%Y-%m-%d_%H-%M-%S}
+    dir: runs/${run.name}/${now:%Y-%m-%d_%H-%M-%S_%f}-${oc.env:RUN_ID,local}
   sweep:
-    dir: runs/.sweeps/${now:%Y-%m-%d_%H-%M-%S}          # multirun.yaml of the sweep
-    subdir: ../../${run.name}/${now:%Y-%m-%d_%H-%M-%S}  # each trial in runs/<its name>/
+    dir: runs/.sweeps/${now:%Y-%m-%d_%H-%M-%S_%f}-${oc.env:RUN_ID,local}          # multirun.yaml of the sweep
+    subdir: ../../${run.name}/${now:%Y-%m-%d_%H-%M-%S_%f}-${oc.env:RUN_ID,local}-${hydra.job.num}  # each trial in runs/<its name>/
   job:
     chdir: false
   callbacks:
@@ -71,12 +71,13 @@ important run.
 A run folder then holds:
 
 ```text
-runs/<name>/<YYYY-MM-DD_HH-MM-SS>/
+runs/<name>/<timestamp>-<launch>[-<trial>]/
 ├── .hydra/config.yaml, overrides.yaml, hydra.yaml   # Hydra
-├── <script>.log                                     # Hydra: Python logging, and the traceback if it failed
+├── <script>.log                                     # Hydra: Python logging, check the launch log for tracebacks
+├── .success                                        # only after a normal return
 ├── git_commit.txt, git_diff.patch                   # GitInfo: commit and uncommitted changes
 └── ... whatever the run writes                      # metrics, figures, tables, arrays, checkpoints
-runs/<name>/latest -> <YYYY-MM-DD_HH-MM-SS>          # the newest run that finished without an error
+runs/<name>/latest -> <timestamp>-<launch>[-<trial>]          # the newest run that finished without an error
 ```
 
 `latest` moves only when the job returns normally, and never back to an older
@@ -232,62 +233,70 @@ against the slow one.
 
 ## Dispatching work
 
-Every machine gets one pixi task, so a run goes anywhere with the same task and
-overrides as locally. Commit before dispatching runs a report will cite;
-uncommitted changes are pushed too and recorded in `git_diff.patch`.
+Copy `assets/dispatch/remote.py` to `experiments/remote.py` with mode 0644.
+Use the bundled config and callbacks above for unique output paths, commit
+metadata and local `latest` links. The script uses standard-library Python,
+Git, SSH and rsync locally. The Linux host needs Bash, rsync, setsid and Pixi
+on PATH or in `~/.pixi/bin`. Start from the project root, with a commit and
+a locked Linux environment. No installed Pixi extension or service is needed.
 
 ```toml
 [tasks]
 train = "python experiments/train.py"
-# ssh machines (names from ~/.ssh/config)
-fermat = "bash experiments/ssh.sh fermat"
-kerr = "bash experiments/ssh.sh kerr"
-# Slurm clusters: the slurm skill's script, writing to runs/ instead of outputs/
-kuma = { cmd = "bash experiments/cluster.sh kuma", env = { CLUSTER_OUTPUTS = "runs" } }
-lyra = { cmd = "bash experiments/cluster.sh lyra", env = { CLUSTER_OUTPUTS = "runs" } }
-experiment = "python experiments/train.py"   # what the cluster script runs
+fermat = "python experiments/remote.py fermat"
+kuma = "python experiments/remote.py kuma --slurm kuma"
+kuma-debug = "python experiments/remote.py kuma --slurm kuma_debug"
 ```
-
-### ssh machines
-
-`assets/dispatch/ssh.sh`, copied to `experiments/ssh.sh`:
 
 ```bash
-pixi run fermat setup                        # once per machine: pixi, the project folder
-pixi run fermat train model.width=64         # push, start `pixi run train ...` detached
-pixi run fermat -g 1 train -m seed=0,1,2     # with CUDA_VISIBLE_DEVICES=1
-pixi run fermat status                       # GPU use, launched tasks, newest logs
-pixi run fermat log                          # follow the newest launch log
-pixi run fermat stop <pid>                   # stop a task and what it started
-pixi run fermat pull                         # copy runs/ back (keeps the latest links)
-pixi run fermat ssh <command>                # anything in the remote project
+ssh fermat nvidia-smi
+pixi run fermat -g 1 --interval 10 run train -m seed=0,1,2
+pixi run fermat --detach run evaluate model.width=64
+pixi run fermat status <id>
+pixi run fermat watch <id>
+pixi run fermat pull <id>
+pixi run kuma-debug run train steps=10
+pixi run kuma run train model.width=32,64
 ```
 
-The project lives in `~/projects/<project>` on the machine (`SSH_DIR` changes
-it); `runs/` stays there and is never overwritten by a push. Launch logs and
-pid files are in `runs/.launch/`. The task runs with `nohup` in its own session,
-so it survives the ssh connection; a sweep runs its trials one after another
-with Hydra's basic launcher. Workstations are shared: check `status` first and
-use a free GPU.
+Options go before `run`. Everything after the task goes to Pixi verbatim.
+A random 12-hex-digit ID reserves `~/projects/<project>-<id>` on the host.
+Each launch gets a fresh checkout and Pixi environment. No later upload
+modifies that checkout. Git-tracked and nonignored untracked files are sent
+except for `.pixi/`, `runs/` and `data/`. Keep secrets ignored. Commit inputs
+before cited runs. The patch covers tracked edits only. Stage shared inputs at
+`~/projects/<project>/data` (Slurm uses `/scratch/$USER/<project>/data`).
+A checkout links that folder if present. Prior runs are not uploaded. Stage
+any upstream inputs explicitly or run dependent analysis locally.
+
+The worker runs detached. By default the client copies that launch's `runs/`
+back every 15 seconds without deleting local files. This includes
+`runs/.launch/<id>.log` and excludes Submitit internals and remote `latest`
+links. Use unique Hydra paths as above. Fixed filenames outside those paths
+can overwrite local files. Live copies can be incomplete. After the launcher
+exits, the client checksums the final transfer, publishes local `latest` only
+for successful trials and returns the launcher's exit code. Check every
+expected trial's `.success` before citing results.
+
+Ctrl-C stops the local watcher only. `--detach` starts without a watcher.
+Resume with `watch <id>` from the same project and host or use `pull <id>`
+once. Keep a watcher running for continuous sync. If a launcher is killed
+without writing an exit code, inspect the log and use a one-time pull.
+Remote checkouts, environments and scratch outputs remain until explicitly
+cleaned up. Check storage before large studies.
 
 ### Slurm clusters
 
-Load the `slurm` skill and the cluster's skill (`kuma`, `lyra`) before the first
-cluster command, and follow their setup: `cluster.sh` and the cluster's profile
-in `experiments/`, its launchers in `configs/hydra/launcher/`,
-`hydra-submitit-launcher` and `linux-64` in `pixi.toml`, and the
-`experiment` task the script runs. With `CLUSTER_OUTPUTS = "runs"` the script
-links `runs/` to scratch on the cluster, never pushes it, and `pull` copies it
-back with the `latest` links.
+Read `slurm` and the cluster skill first. Install the cluster's production and
+debug YAMLs in `configs/hydra/launcher/` and add `hydra-submitit-launcher`.
+Verify the chosen config inherits `submitit_slurm`. Never run a bare workstation
+command on a login node. The cluster tasks above inject `-m hydra/launcher=…`
+and put runs on scratch. The login node hosts only setup and the waiting
+launcher. Use the debug task for measurements and apply the Slurm efficiency
+gate before production. Round-robin SSH may reach another login node, so use
+the launch log and scheduler to verify state.
 
-```bash
-pixi run kuma setup                          # once per account
-pixi run kuma smoke steps=10                 # foreground, debug launcher: measure a trial
-pixi run kuma submit model.width=32,64       # one Slurm array task per trial (a multirun)
-pixi run kuma pack -t 1:00:00 -- seed=0,1,2      # short trials in one job
-pixi run kuma status                         # also: gpu <jobid>, pull
-```
-
-Every `submit` or `pack` passes the slurm skill's GPU-efficiency gate first.
-Their Cairn-specific parts (tracking servers, `CAIRN_*` caches) do not apply.
-A trial counts by its own run folder and log, not by Slurm's job state.
+Keep the Slurm skill's existing `cluster.sh` and profile under a distinct
+task such as `kuma-admin` for `storage`, `gpu`, `ssh` and `pack`. Its checkout
+and `pull` are separate from these isolated launches. Existing projects using
+`ssh.sh` or `cluster.sh` can add the new task under another name.

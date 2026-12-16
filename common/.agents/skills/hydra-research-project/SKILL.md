@@ -17,7 +17,7 @@ Build research projects whose evidence is plain run folders. Every experiment
 process is one Hydra job, and every job writes into its own folder:
 
 ```text
-runs/<run name>/<YYYY-MM-DD_HH-MM-SS>/   one Hydra job: .hydra/, its log, git commit, outputs
+runs/<run name>/<timestamp>-<launch>[-<trial>]/   one Hydra job: .hydra/, its log, git commit, outputs
 runs/<run name>/latest -> <date>         the newest run of that name that finished without an error
 ```
 
@@ -159,8 +159,8 @@ project/
 ├── utils/hydra.py                        # from assets/utils/: GitInfo, LatestLink callbacks
 ├── experiments/
 │   ├── train.py, evaluate.py, ...        # standard Hydra functions
-│   ├── ssh.sh                            # from assets/dispatch/: ssh machines
-│   └── cluster.sh, clusters/<cluster>.sh # from the slurm and cluster skills
+│   ├── remote.py                         # copy from assets/dispatch/ for SSH and Slurm
+│   └── cluster.sh, clusters/<cluster>.sh # optional Slurm admin and packing tools
 ├── runs/<name>/<date>/, runs/<name>/latest
 └── data/                                 # ignored local data
 ```
@@ -186,26 +186,26 @@ Project setup:
 
 ## Dispatching work
 
-The user must be able to send any run anywhere with one short command, the same
-task and Hydra overrides as locally. Give every machine the project uses one
-pixi task (setup in [references/runs.md](references/runs.md)):
+Copy [remote.py](assets/dispatch/remote.py) into `experiments/` and register
+the [Pixi tasks](references/runs.md#dispatching-work) for the machines in use.
+No installed remote plugin is required. Prefer isolated launches with live
+result sync for new projects.
 
 ```bash
-pixi run train model.width=64                    # here
-pixi run fermat train model.width=64             # an ssh machine: push, start detached
-pixi run fermat -g 1 train -m model.width=32,64  # on GPU 1, a sweep
-pixi run fermat status                           # also: log, pull, stop <pid>
-pixi run kuma smoke model.width=64 steps=10      # a Slurm cluster: tiny foreground check
-pixi run kuma submit model.width=32,64,128       # one Slurm job per trial (always a multirun)
-pixi run kuma status                             # also: pull
+pixi run train model.width=64
+pixi run fermat -g 1 run train -m model.width=32,64
+pixi run kuma-debug run train steps=10
+pixi run kuma run train model.width=32,64
+pixi run fermat watch <id>       # resume live sync after disconnecting
+pixi run fermat status <id>      # launch state and log tail
+pixi run fermat pull <id>        # one sync pass
 ```
 
-Each command pushes the working tree (with `.git`) and runs the same pixi task
-there, so runs land in the same `runs/<name>/<date>/` layout on the remote;
-`pull` copies them back. Before any Slurm `submit` or `pack`, load the `slurm`
-skill and the cluster's skill (`kuma`, `lyra`) and pass their GPU-efficiency
-gate. Before starting on a shared workstation, check `status` for GPUs others
-are using and pick a free one with `-g`.
+Check GPU use before picking a shared workstation GPU. Before cluster work
+read `slurm` and the cluster skill. Only use a verified Submitit launcher on a
+cluster. Apply the GPU-efficiency gate to production launches and packed jobs.
+Keep the existing cluster script for storage, GPU inspection and packing.
+A launch ID identifies a checkout, not a Slurm job. Record both when applicable.
 
 ## Reports
 
