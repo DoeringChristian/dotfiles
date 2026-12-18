@@ -87,6 +87,11 @@ fi
 # on PATH before brew bundle handles npm entries; otherwise an older distro Node
 # (for example Ubuntu's /usr/bin/node) may execute Homebrew's modern npm.
 brew list --versions node >/dev/null 2>&1 || brew install node
+# Upgrade node here and force its links: an npm self-update (older versions of this
+# script ran `npm update -g`) leaves an npm-owned bin/npm that blocks node's link
+# ("Could not symlink bin/npm"), failing Bundle. --overwrite restores brew's npm.
+brew upgrade node >/dev/null 2>&1 || true
+brew link --overwrite node >/dev/null 2>&1 || true   # "Already linked" is fine
 NODE_PREFIX="$(brew --prefix node)"
 NODE="$NODE_PREFIX/bin/node"
 NPM_CLI="$NODE_PREFIX/bin/npm"
@@ -177,10 +182,19 @@ brew upgrade --fetch-HEAD "$TAP/neovim" "$TAP/resh" 2>/dev/null || true
 # A failed link (e.g. leftovers from the core neovim swap) leaves the keg
 # installed but off PATH, so make sure the HEAD formulae are linked.
 brew link --overwrite "$TAP/neovim" "$TAP/resh" >/dev/null 2>&1 || true
-# Bundle's npm entries only install if missing, so bump npm globals. Invoke npm
-# through Homebrew's Node explicitly to avoid an old distro Node on PATH.
+# Bundle's npm entries only install if missing, so bump them. Only the Brewfile's
+# npm packages: `npm update -g` would also self-update npm, which replaces brew's
+# bin/npm link and breaks the next node upgrade. Invoke npm through Homebrew's
+# Node explicitly to avoid an old distro Node on PATH.
 echo "==> npm globals -> latest"
-"$NODE" "$NPM_CLI" update -g 2>/dev/null || true
+npm_pkgs="$(brew bundle list --npm --file "$REPO/Brewfile")"
+if [ "$TYPE" != base ]; then
+    npm_pkgs="$npm_pkgs
+$(brew bundle list --npm --file "$REPO/Brewfile.$TYPE")"
+fi
+for pkg in $npm_pkgs; do
+    "$NODE" "$NPM_CLI" install -g "$pkg@latest" >/dev/null 2>&1 || echo "npm: failed to update $pkg" >&2
+done
 
 # Linux: kitty's cask installs the binary but not a GNOME .desktop, so make one.
 if [ "$OS" != Darwin ] && command -v kitty >/dev/null 2>&1; then
