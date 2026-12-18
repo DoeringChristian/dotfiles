@@ -54,6 +54,7 @@ brew "mosh"
 # Tailscale on Linux: the official package (tailscale.com/install.sh) — it runs
 # tailscaled as a root systemd service; a brew copy would only shadow its CLI.
 cask "tailscale-app" if OS.mac?  # macOS: the app (network extension; official .pkg)
+brew "tailcat"                   # netcat over Tailscale's data plane (no tailscaled needed)
 brew "ncdu"
 brew "curl"
 brew "unzip"
@@ -67,7 +68,6 @@ brew "xclip" if OS.linux?          # X11 fallback
 
 # --- LLM runtime + AI CLIs ---
 brew "ollama"
-npm "@google/gemini-cli"        # via brew bundle's npm entry -> latest (brew's formula lags)
 npm "@earendil-works/pi-coding-agent"
 npm "@agentclientprotocol/codex-acp"
 
@@ -75,6 +75,7 @@ npm "@agentclientprotocol/codex-acp"
 # pinned/older). brew owns it; auto-update is off in ~/.claude/settings.json.
 cask "claude-code@latest"
 cask "codex"
+cask "antigravity-cli"  # `agy`; brew owns updates (cask disables self-update)
 
 # --- from source, via the in-repo tap (update.sh registers Formula/*.rb) ---
 # HEAD-only formulae (no stable release, or intentionally tracking development)
