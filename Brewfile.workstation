@@ -34,4 +34,3 @@ brew "sunshine"
 # cask "blender"
 # cask "gimp"
 
-cask "localsend"     # AirDrop alternative (Linux: x86_64 AppImage)
